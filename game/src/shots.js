@@ -1,6 +1,6 @@
 import { LEVELS } from './config.js';
 import { createParticles } from './particles.js';
-import { cellPoint, findRoute, nearestWhere, travel } from './maze.js';
+import { cellPoint, findRoute, nearestWhere } from './maze.js';
 import { PHASE, beginLevel, createRun, finishLevel, movePlayer, startLevel, update } from './world.js';
 import { SCREEN, levelPalette } from './render.js';
 
@@ -84,55 +84,6 @@ function visitedShare(state) {
   return count / state.maze.total;
 }
 
-/**
- * The cells the player can reach without stepping onto the exit: a breadth-first order from the
- * start, walking only through open corridors (a locked door and a one-way gate stop the tour, as
- * they stop a player who has not found the key). The staged map fills along this order.
- */
-function exploreOrder(maze) {
-  const total = maze.cols * maze.rows;
-  const seen = new Uint8Array(total);
-  const dist = new Int32Array(total).fill(-1);
-  const queue = [maze.start];
-  seen[maze.start] = 1;
-  dist[maze.start] = 0;
-  for (let head = 0; head < queue.length; head += 1) {
-    const cell = queue[head];
-    for (let dir = 0; dir < 4; dir += 1) {
-      const step = travel(maze, cell, dir, 0);
-      if (!step.ok) continue;
-      const next = step.next;
-      if (next === maze.exit || seen[next] !== 0) continue;
-      seen[next] = 1;
-      dist[next] = dist[cell] + 1;
-      queue.push(next);
-    }
-  }
-  const order = [];
-  for (let cell = 0; cell < total; cell += 1) if (dist[cell] >= 0) order.push(cell);
-  order.sort((a, b) => dist[a] - dist[b] || a - b);
-  return { order, reachable: queue.length, dist };
-}
-
-function exploreTo(sim, targetShare) {
-  const state = sim.state();
-  const { order } = exploreOrder(state.maze);
-  let index = 0;
-  while (index < order.length) {
-    if (visitedShare(state) >= targetShare) break;
-    if (state.phase !== PHASE.RUNNING) break;
-    const cell = order[index];
-    index += 1;
-    if (state.visited[cell] === 1) continue;
-    if (state.energy < 46) {
-      ensureEnergy(sim, 74);
-      if (state.energy < 40) break;
-    }
-    if (!sim.walkTo(cell, 4000, 3)) break;
-  }
-  return visitedShare(state);
-}
-
 function ensureEnergy(sim, floor) {
   const state = sim.state();
   let guard = 0;
@@ -192,21 +143,50 @@ function advance(sim, targetSeconds) {
   }
 }
 
+/**
+ * Walk the start region to the nearest unexplored cell until `targetShare` of the map is lit, so the
+ * staged frame shows a deliberate route rather than a wander: every step here ends on new ground.
+ */
+function exploreRegion(sim, targetShare) {
+  const state = sim.state();
+  let guard = 0;
+  while (guard < 400 && state.phase === PHASE.RUNNING) {
+    guard += 1;
+    if (visitedShare(state) >= targetShare) break;
+    const found = nearestWhere(
+      state.maze,
+      state.cell,
+      state.keysHeld,
+      (cell) =>
+        state.visited[cell] === 0 &&
+        cell !== state.maze.exit &&
+        state.maze.region[cell] === state.maze.startRegion,
+    );
+    if (found === null || found.dirs.length === 0) break;
+    if (state.energy < 46) {
+      ensureEnergy(sim, 74);
+      if (state.energy < 40) break;
+    }
+    if (!sim.walkTo(found.cell, 6000, 3)) break;
+  }
+  return visitedShare(state);
+}
+
 function stagePlay(seed) {
   const run = createRun(seed, 2);
   const sim = createSim(run);
   const state = run.state;
   startLevel(state);
 
-  const grown = exploreTo(sim, 0.5);
+  const grown = exploreRegion(sim, 0.44);
 
   const key = state.keys.find((item) => !item.taken);
-  if (key !== undefined && state.phase === PHASE.RUNNING) sim.walkTo(key.cell, 6000, 6);
+  if (key !== undefined && state.phase === PHASE.RUNNING) sim.walkTo(key.cell, 6000, 4);
 
-  if (state.phase === PHASE.RUNNING) {
+  if (state.phase === PHASE.RUNNING && state.keysHeld > 0) {
     const route = findRoute(state.maze, state.cell, state.maze.exit, state.keysHeld) ?? [];
     const doorAt = doorEdgeIndex(state, route);
-    const stop = Math.max(0, Math.min(route.length - 9, doorAt >= 0 ? doorAt - 1 : route.length - 9));
+    const stop = Math.max(0, Math.min(route.length - 6, doorAt >= 0 ? doorAt : route.length - 6));
     for (let i = 0; i < stop && state.phase === PHASE.RUNNING; i += 1) {
       if (state.moving) {
         sim.tick();
@@ -297,6 +277,8 @@ export function debugSnapshot(run, screen) {
     keysHeld: state.keysHeld,
     keysTaken: state.keys.filter((k) => k.taken).length,
     doorsOpen: state.doors.filter((d) => d.open).length,
+    dashCharges: state.dashCharges,
+    dashRemaining: state.dashRemaining,
     visited,
     visitedShare: Number((visited / state.maze.total).toFixed(3)),
     totalTime: Number(run.totalTime.toFixed(2)),

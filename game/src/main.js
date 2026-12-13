@@ -3,7 +3,7 @@ import { createAudio } from './audio.js';
 import { createInput } from './input.js';
 import { createRenderer, SCREEN } from './render.js';
 import { createParticles } from './particles.js';
-import { DIRS, cellPoint } from './maze.js';
+import { DIRS, cellPoint, findRoute } from './maze.js';
 import {
   EVENT,
   PHASE,
@@ -479,20 +479,29 @@ function boot() {
     if (document.hidden && app.screen === SCREEN.PLAY) togglePause();
   });
 
-  if (shotName !== null) {
-    runShot(shotName);
-    return;
-  }
-
-  gotoTitle();
-  app.input.clearQueue();
-  attachShotDebug({
+  const debugApi = {
     state: () => debugSnapshot(app.run, app.screen),
     click: (x, y) => handlePointerDown(x, y, currentState()),
     button: (id) => handleButton(id),
     screen: () => app.screen,
     seed,
-  });
+    route: (to) => findRoute(currentState().maze, currentState().cell, to, currentState().keysHeld),
+    step: (dir) => movePlayer(currentState(), dir, []),
+    cell: () => currentState().cell,
+    keys: () => currentState().keys.filter((item) => !item.taken).map((item) => item.cell),
+    doors: () => currentState().doors.map((door) => ({ a: door.a, b: door.b, open: door.open })),
+    exit: () => currentState().maze.exit,
+    resume: () => audio.resume(),
+  };
+  if (shotName !== null) {
+    runShot(shotName);
+    attachShotDebug(debugApi);
+    return;
+  }
+
+  gotoTitle();
+  app.input.clearQueue();
+  attachShotDebug(debugApi);
   requestAnimationFrame(frame);
 }
 

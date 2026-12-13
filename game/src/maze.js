@@ -206,7 +206,7 @@ function chooseDoorEdges(cols, rows, open, path, count) {
   const blocked = new Set();
   const total = cols * rows;
   const allCells = Array.from({ length: total }, (_, i) => i);
-  const targets = count === 1 ? [0.36] : count === 2 ? [0.34, 0.62] : [];
+  const targets = count === 1 ? [0.44] : count === 2 ? [0.34, 0.62] : [];
   let prevAt = 1;
   for (let door = 0; door < count; door += 1) {
     const wanted = targets[door] ?? 0.5;
